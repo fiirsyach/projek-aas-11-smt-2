@@ -1,4 +1,6 @@
 const db = require('../config/database');
+const path = require('path');
+const fs = require('fs');
 
 // Get all laporan with category name
 const getAllLaporan = async (req, res) => {
@@ -101,20 +103,77 @@ const getLaporanById = async (req, res) => {
 };
 
 // Create laporan with category
+// Create laporan with category
 const createLaporan = async (req, res) => {
     try {
-        const { title, lokasi, description, category_id } = req.body;
-        const user_id = req.user.id;
-        const image_url = req.file ? `/uploads/${req.file.filename}` : null;
+        // Debug logging
+        console.log('📝 CREATE LAPORAN - Request received:');
+        console.log('req.body:', req.body);
+        console.log('req.file:', req.file);
+        console.log('req.user:', req.user);
         
+        const { title, lokasi, description, category_id, image_base64 } = req.body;
+        const user_id = req.user.id;
+        
+        let image_url = null;
+        
+        // Handle base64 image dari frontend
+        if (image_base64) {
+            try {
+                console.log('📷 Processing base64 image...');
+                // Parse base64 data (remove data:image/xxx;base64, prefix)
+                const base64Data = image_base64.replace(/^data:image\/\w+;base64,/, '');
+                const imageBuffer = Buffer.from(base64Data, 'base64');
+                
+                // Generate unique filename
+                const timestamp = Date.now();
+                const random = Math.round(Math.random() * 1E9);
+                const filename = `laporan-${timestamp}-${random}.jpg`;
+                const filepath = path.join(__dirname, '../uploads', filename);
+                
+                // Save file to disk
+                fs.writeFileSync(filepath, imageBuffer);
+                image_url = `/uploads/${filename}`;
+                
+                console.log('✅ Image saved from base64:', image_url);
+                console.log('📊 File size:', imageBuffer.length, 'bytes');
+            } catch (err) {
+                console.error('❌ Error saving base64 image:', err);
+            }
+        } else if (req.file) {
+            // Handle file upload from multer
+            image_url = `/uploads/${req.file.filename}`;
+            console.log('✅ Image saved from file upload:', image_url);
+        } else {
+            console.log('ℹ️ No image uploaded');
+        }
+        
+        // Validasi required fields
         if (!title || !description) {
             return res.status(400).json({ message: 'Judul dan deskripsi harus diisi' });
         }
         
+        // Insert laporan ke database
         const [result] = await db.query(
             'INSERT INTO laporan (user_id, category_id, title, lokasi, description, image_url, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
             [user_id, category_id || null, title, lokasi || null, description, image_url, 'pending']
         );
+        
+        const laporanId = result.insertId;
+        console.log(`✅ Laporan created with ID: ${laporanId}`);
+        console.log(`✅ Image URL in DB: ${image_url}`);
+        
+        // Auto create chat room untuk laporan ini
+        try {
+            await db.query(
+                'INSERT INTO chat_rooms (laporan_id, user_id) VALUES (?, ?)',
+                [laporanId, user_id]
+            );
+            console.log(`✅ Chat room created for laporan ID: ${laporanId}`);
+        } catch (chatError) {
+            console.error('❌ Error creating chat room:', chatError);
+            // Don't throw error, chat room is optional
+        }
         
         // Ambil data laporan yang baru dibuat
         const [newLaporan] = await db.query(`
@@ -123,16 +182,17 @@ const createLaporan = async (req, res) => {
             JOIN users u ON l.user_id = u.id
             LEFT JOIN categories c ON l.category_id = c.id
             WHERE l.id = ?
-        `, [result.insertId]);
+        `, [laporanId]);
         
         res.status(201).json({ 
             success: true,
             message: 'Laporan berhasil dibuat',
-            id: result.insertId,
-            laporan: newLaporan[0]
+            id: laporanId,
+            laporan: newLaporan[0],
+            image_url: image_url
         });
     } catch (error) {
-        console.error('Create laporan error:', error);
+        console.error('❌ Create laporan error:', error);
         res.status(500).json({ message: error.message });
     }
 };

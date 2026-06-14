@@ -65,6 +65,54 @@ const login = async (req, res) => {
     }
 };
 
+// Fungsi REGISTER untuk USER (otomatis role = 'user')
+const register = async (req, res) => {
+    try {
+        const { name, email, password } = req.body;
+        
+        console.log('Register attempt:', { name, email });
+        
+        // Validasi input
+        if (!name || !email || !password) {
+            return res.status(400).json({ message: 'Semua field harus diisi' });
+        }
+        
+        if (password.length < 6) {
+            return res.status(400).json({ message: 'Password minimal 6 karakter' });
+        }
+        
+        // Cek email sudah terdaftar
+        const [existing] = await db.query('SELECT * FROM users WHERE email = ?', [email]);
+        if (existing.length > 0) {
+            return res.status(400).json({ message: 'Email sudah terdaftar' });
+        }
+        
+        // Hash password
+        const hashedPassword = await bcrypt.hash(password, 10);
+        
+        // Insert user dengan role 'user'
+        const [result] = await db.query(
+            'INSERT INTO users (name, email, password, role) VALUES (?, ?, ?, ?)',
+            [name, email, hashedPassword, 'user']
+        );
+        
+        res.status(201).json({
+            success: true,
+            message: 'Registrasi berhasil! Silakan login.',
+            user: {
+                id: result.insertId,
+                name,
+                email,
+                role: 'user'
+            }
+        });
+        
+    } catch (error) {
+        console.error('Register error:', error);
+        res.status(500).json({ message: 'Terjadi kesalahan pada server: ' + error.message });
+    }
+};
+
 // Fungsi getMe
 const getMe = async (req, res) => {
     try {
@@ -87,5 +135,6 @@ const getMe = async (req, res) => {
 // EXPORT dengan benar
 module.exports = { 
     login, 
+    register,
     getMe 
 };
